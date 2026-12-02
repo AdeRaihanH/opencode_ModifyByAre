@@ -94,7 +94,7 @@ export function Home() {
         <box height={3} minHeight={0} flexShrink={1} />
         <box flexShrink={0} flexDirection="column" alignItems="flex-end">
           <Logo />
-          <box marginTop={1}>
+          <box>
             <Show when={dimensions().width >= 44}>
               <text attributes={TextAttributes.BOLD} selectable={false}>
                 <span style={{ fg: brand.modifyBy }}>{"M o d i f y   B y   "}</span>
