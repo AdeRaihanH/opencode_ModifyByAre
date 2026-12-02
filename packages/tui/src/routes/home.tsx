@@ -1,7 +1,7 @@
-import { RGBA } from "@opentui/core"
+import { RGBA, TextAttributes } from "@opentui/core"
 import { Prompt, type PromptRef } from "../component/prompt"
-import { createEffect, createMemo, createSignal, For, onMount, Show, untrack } from "solid-js"
-import { Logo, renderArtLine } from "../component/logo"
+import { createEffect, createMemo, createSignal, onMount, Show, untrack } from "solid-js"
+import { Logo } from "../component/logo"
 import { useArgs } from "../context/args"
 import { useRouteData } from "../context/route"
 import { usePromptRef } from "../context/prompt"
@@ -9,9 +9,6 @@ import { useLocal } from "../context/local"
 import { useEditorContext } from "../context/editor"
 import { useData } from "../context/data"
 import { useLocation } from "../context/location"
-import { useTheme } from "../context/theme"
-import { tint } from "../theme/color"
-import { brand as brandArt } from "../logo"
 import { FormPrompt } from "./session/form"
 import { Slot } from "../plugin/render"
 import { useTerminalDimensions } from "@opentui/solid"
@@ -36,7 +33,6 @@ export function Home() {
   const editor = useEditorContext()
   const data = useData()
   const location = useLocation()
-  const theme = useTheme()
   const dimensions = useTerminalDimensions()
   // Global MCP elicitations can arrive without a session route, so keep them reachable from Home.
   const currentLocation = () => route.location ?? data.location.default()
@@ -99,30 +95,11 @@ export function Home() {
         <box flexShrink={0} flexDirection="column" alignItems="flex-end">
           <Logo />
           <box>
-            <Show when={dimensions().width >= 52}>
-              <For each={[0, 1, 2]}>
-                {(index) => (
-                  <box flexDirection="row">
-                    <box flexDirection="row">
-                      {renderArtLine(
-                        brandArt.modifyBy[index],
-                        brand.modifyBy,
-                        tint(theme.background.base, brand.modifyBy, 0.25),
-                        true,
-                      )}
-                    </box>
-                    <box width={3} />
-                    <box flexDirection="row">
-                      {renderArtLine(
-                        brandArt.are[index],
-                        brand.are,
-                        tint(theme.background.base, brand.are, 0.25),
-                        true,
-                      )}
-                    </box>
-                  </box>
-                )}
-              </For>
+            <Show when={dimensions().width >= 44}>
+              <text attributes={TextAttributes.BOLD} selectable={false}>
+                <span style={{ fg: brand.modifyBy }}>{"Modify By "}</span>
+                <span style={{ fg: brand.are }}>Are</span>
+              </text>
             </Show>
           </box>
         </box>
