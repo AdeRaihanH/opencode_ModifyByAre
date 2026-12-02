@@ -1,3 +1,4 @@
+import { RGBA, TextAttributes } from "@opentui/core"
 import { Prompt, type PromptRef } from "../component/prompt"
 import { createEffect, createMemo, createSignal, onMount, Show, untrack } from "solid-js"
 import { Logo } from "../component/logo"
@@ -19,6 +20,11 @@ import { FadeInText } from "../component/fade-in-text"
 const placeholder = {
   normal: ["Fix a TODO in the codebase", "What is the tech stack of this project?", "Fix broken tests"],
   shell: ["ls -la", "git status", "pwd"],
+}
+
+const brand = {
+  modifyBy: RGBA.fromHex("#1D4ED8"),
+  are: RGBA.fromHex("#7DD3FC"),
 }
 
 export function Home() {
@@ -99,6 +105,14 @@ export function Home() {
         >
           <Logo />
         </box>
+        <Show when={dimensions().height >= 12 && dimensions().width >= 16}>
+          <box flexShrink={0} marginTop={1}>
+            <text attributes={TextAttributes.BOLD} selectable={false}>
+              <span style={{ fg: brand.modifyBy }}>{"Modify By "}</span>
+              <span style={{ fg: brand.are }}>Are</span>
+            </text>
+          </box>
+        </Show>
         <box height={1} flexShrink={0} />
         <UpdateNotification width={logoWidth()} />
         <box width="100%" maxWidth={75} zIndex={1000} paddingTop={1} flexShrink={0} position="relative">
