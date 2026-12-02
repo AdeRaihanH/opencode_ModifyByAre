@@ -92,8 +92,16 @@ export function Home() {
       >
         <box flexGrow={1} minHeight={0} />
         <box height={3} minHeight={0} flexShrink={1} />
-        <box flexShrink={0}>
+        <box flexShrink={0} flexDirection="column" alignItems="flex-end">
           <Logo />
+          <box marginTop={1}>
+            <Show when={dimensions().width >= 44}>
+              <text attributes={TextAttributes.BOLD} selectable={false}>
+                <span style={{ fg: brand.modifyBy }}>{"M o d i f y   B y   "}</span>
+                <span style={{ fg: brand.are }}>{"A r e"}</span>
+              </text>
+            </Show>
+          </box>
         </box>
         <box height={1} flexShrink={0} />
         <box width="100%" maxWidth={75} zIndex={1000} paddingTop={1} flexShrink={0} position="relative">
@@ -103,14 +111,6 @@ export function Home() {
       </box>
       <box width="100%" flexShrink={0}>
         <Slot path="home.footer" />
-      </box>
-      <box width="100%" flexShrink={0} flexDirection="row" justifyContent="flex-end" paddingRight={2} paddingBottom={1}>
-        <Show when={dimensions().width >= 16}>
-          <text attributes={TextAttributes.BOLD} selectable={false}>
-            <span style={{ fg: brand.modifyBy }}>{"Modify By "}</span>
-            <span style={{ fg: brand.are }}>Are</span>
-          </text>
-        </Show>
       </box>
       <Show when={forms()[0]?.id} keyed>
         {(_) => {
