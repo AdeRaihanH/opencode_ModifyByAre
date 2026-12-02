@@ -94,8 +94,8 @@ export function Home() {
           height="100%"
           background={theme.background.base}
           accent={brand.modifyBy}
-          star={tint(theme.background.base, theme.text.base, 0.35)}
-          bright={brand.are}
+          star={tint(theme.background.base, theme.text.base, 0.22)}
+          bright={tint(theme.background.base, brand.are, 0.6)}
         />
       </box>
       <box
