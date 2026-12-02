@@ -2,6 +2,7 @@ import { RGBA, TextAttributes } from "@opentui/core"
 import { Prompt, type PromptRef } from "../component/prompt"
 import { createEffect, createMemo, createSignal, onMount, Show, untrack } from "solid-js"
 import { Logo } from "../component/logo"
+import "../component/home-background"
 import { useArgs } from "../context/args"
 import { useRouteData } from "../context/route"
 import { usePromptRef } from "../context/prompt"
@@ -9,6 +10,8 @@ import { useLocal } from "../context/local"
 import { useEditorContext } from "../context/editor"
 import { useData } from "../context/data"
 import { useLocation } from "../context/location"
+import { useTheme } from "../context/theme"
+import { tint } from "../theme/color"
 import { FormPrompt } from "./session/form"
 import { Slot } from "../plugin/render"
 import { useTerminalDimensions } from "@opentui/solid"
@@ -34,6 +37,7 @@ export function Home() {
   const data = useData()
   const location = useLocation()
   const dimensions = useTerminalDimensions()
+  const theme = useTheme()
   // Global MCP elicitations can arrive without a session route, so keep them reachable from Home.
   const currentLocation = () => route.location ?? data.location.default()
   const forms = createMemo(() => data.session.form.list("global", currentLocation()) ?? [])
@@ -84,8 +88,19 @@ export function Home() {
 
   return (
     <>
+      <box position="absolute" left={0} right={0} top={0} bottom={0} zIndex={0}>
+        <home_background
+          width="100%"
+          height="100%"
+          background={theme.background.base}
+          accent={brand.modifyBy}
+          star={tint(theme.background.base, theme.text.base, 0.35)}
+          bright={brand.are}
+        />
+      </box>
       <box
         flexGrow={1}
+        zIndex={1}
         alignItems="center"
         paddingLeft={dimensions().width < 44 ? 1 : 2}
         paddingRight={dimensions().width < 44 ? 1 : 2}
