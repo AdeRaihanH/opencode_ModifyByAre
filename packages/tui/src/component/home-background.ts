@@ -15,11 +15,11 @@ type Options = RenderableOptions<HomeBackgroundRenderable> & {
 }
 
 const SPACE = 0x20
-const DOT = 0x00b7
+const DOT = 0x002e
 const PLUS = 0x002b
-const STAR_DENSITY = 0.026
-const BRIGHT_DENSITY = 0.0025
-const GLOW_STRENGTH = 0.10
+const STAR_DENSITY = 0.020
+const BRIGHT_DENSITY = 0.0015
+const GLOW_STRENGTH = 0.06
 
 const mix = (out: RGBA, a: RGBA, b: RGBA, amount: number) => {
   const t = Math.max(0, Math.min(1, amount))
