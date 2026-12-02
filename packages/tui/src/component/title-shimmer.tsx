@@ -219,13 +219,15 @@ export class TitleShimmerRenderable extends TextRenderable {
       scratch.clearScissorRects()
       if (this.mask.length !== this.width * this.height * 3) this.mask = new Float32Array(this.width * this.height * 3)
       if (wipeFront === undefined) {
+        // Aligned text starts away from column 0; snapshot the full width so the wipe keeps its offset.
+        const snapshotWidth = this.textAlign === "left" ? Math.max(1, end) : this.width
         if (!this.previous)
-          this.previous = OptimizedBuffer.create(Math.max(1, end), this.height, this._ctx.widthMethod, {
+          this.previous = OptimizedBuffer.create(snapshotWidth, this.height, this._ctx.widthMethod, {
             owner: this._ctx.nativeScene,
             respectAlpha: true,
           })
-        if (this.previous.width !== Math.max(1, end) || this.previous.height !== this.height)
-          this.previous.resize(Math.max(1, end), this.height)
+        if (this.previous.width !== snapshotWidth || this.previous.height !== this.height)
+          this.previous.resize(snapshotWidth, this.height)
         this.previous.clear(TRANSPARENT)
         this.previous.drawFrameBuffer(0, 0, scratch)
       }

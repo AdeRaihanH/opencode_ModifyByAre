@@ -29,8 +29,10 @@ export function Sidebar(props: { sessionID: string }) {
         paddingRight={2}
         position="relative"
       >
-        <box flexShrink={0} paddingRight={2} paddingBottom={1}>
+        <box flexShrink={0} paddingBottom={1}>
           <title_shimmer
+            width="100%"
+            textAlign="center"
             fg={theme.text.base}
             rename={{
               pending: data.session.title.pending(props.sessionID),
