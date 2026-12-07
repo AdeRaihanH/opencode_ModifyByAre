@@ -17,6 +17,10 @@ on:
 
 jobs:
   close:
+    # The cleanup policy targets the upstream project's own PR queue. A fork's
+    # GITHUB_TOKEN cannot write to anomalyco/opencode, and closing a fork's own
+    # PRs is not what this workflow is for, so skip everywhere else.
+    if: github.repository == 'anomalyco/opencode'
     runs-on: ubuntu-latest
     timeout-minutes: 240
     permissions:
