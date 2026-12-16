@@ -15,6 +15,9 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Gangguan sync (fetch/merge/push) tidak boleh jadi run failure yang mengirim email.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
         with:

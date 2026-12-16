@@ -5,10 +5,7 @@ name: check-test
 # runs. A stable release also runs it through release.yml's gate, with the unit tests and browser suites on Linux
 # only.
 on:
-  push:
-    branches:
-      - dev
-      - beta
+  # Fork: push trigger dinonaktifkan agar CI upstream tidak jalan di fork.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
