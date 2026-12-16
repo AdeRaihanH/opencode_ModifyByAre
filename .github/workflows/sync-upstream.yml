@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
 jobs:
   sync:
     runs-on: ubuntu-latest
@@ -19,9 +23,43 @@ jobs:
 
       - name: Merge upstream dev
         run: |
+          set -euo pipefail
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add upstream https://github.com/anomalyco/opencode.git
           git fetch upstream dev
-          git merge --no-edit upstream/dev
+
+          if git merge-base --is-ancestor upstream/dev HEAD; then
+            echo "Already up to date with upstream/dev."
+            exit 0
+          fi
+
+          before=$(git rev-parse HEAD)
+
+          # Fork customizations win conflicts; non-conflicting upstream changes still merge.
+          if ! git merge --no-ff --no-commit -X ours upstream/dev; then
+            echo "Remaining conflicts after -X ours; resolving in favor of the fork."
+            while IFS= read -r -d '' file; do
+              if git cat-file -e "HEAD:$file" 2>/dev/null; then
+                git checkout --ours -- "$file"
+                git add -- "$file"
+              else
+                git rm -q -f -- "$file"
+              fi
+            done < <(git diff --name-only --diff-filter=U -z)
+          fi
+
+          # GITHUB_TOKEN cannot update .github/workflows, so keep the fork's workflow files.
+          rm -rf .github/workflows
+          git checkout "$before" -- .github/workflows
+          git add -A .github/workflows
+
+          if ! git diff --cached --quiet "$before" -- .github/workflows; then
+            echo "Refusing to push: workflow files still differ from the fork." >&2
+            git merge --abort || true
+            exit 0
+          fi
+
+          git commit --no-edit
           git push origin dev
