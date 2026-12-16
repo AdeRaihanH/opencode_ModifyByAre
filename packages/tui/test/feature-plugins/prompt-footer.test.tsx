@@ -161,6 +161,57 @@ test("prompt footer can hide details", async () => {
   }
 })
 
+test("prompt footer can hide shortcut hints", async () => {
+  const color = RGBA.fromInts(200, 200, 200)
+  const context = {
+    location: { directory: "/workspace" },
+    theme: { text: { base: color, muted: color } },
+    keymap: {
+      shortcuts: (id: string) => {
+        if (id === "command.palette.show") return ["ctrl+p"]
+        if (id === "agent.cycle") return ["shift+tab"]
+        return []
+      },
+    },
+    client: { rpc: () => ({ get: () => Promise.resolve(null), events: { on: () => () => {} } }) },
+    data: {
+      on: () => () => {},
+      session: {
+        family: () => ["session"],
+        status: () => "idle",
+        get: () => ({ id: "session", location: { directory: "/workspace" } }),
+        cost: () => 0,
+        message: { list: () => [] },
+      },
+      job: { list: () => [] },
+      shell: { list: () => [] },
+      location: { model: { list: () => [] } },
+    },
+  } as unknown as Context
+  const [hints, setHints] = createSignal(true)
+  const app = await testRender(
+    () => (
+      <box width="100%" flexDirection="row" justifyContent="space-between" gap={2}>
+        <PromptFooter context={context} sessionID="session" mode="normal" showDetails={true} hints={hints()} />
+      </box>
+    ),
+    { width: 80, height: 1 },
+  )
+
+  try {
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("shift+tab agents")
+    expect(app.captureCharFrame()).toContain("ctrl+p commands")
+
+    setHints(false)
+    await app.renderOnce()
+    expect(app.captureCharFrame()).not.toContain("shift+tab agents")
+    expect(app.captureCharFrame()).not.toContain("ctrl+p commands")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
 test("prompt footer shows the session's goal without its objective and opens it on click", async () => {
   const muted = RGBA.fromInts(100, 100, 100)
   const warning = RGBA.fromInts(200, 200, 0)
@@ -252,7 +303,7 @@ function findText(node: Renderable, text: string): TextRenderable | undefined {
     .find((found) => found !== undefined)
 }
 
-test("prompt footer counts scripts, subagents with jobs, and shells and opens the scripts tab", async () => {
+test("prompt footer counts scripts, subagents with jobs, and shells and opens the subagents tab", async () => {
   const color = RGBA.fromInts(200, 200, 200)
   const dispatched: [string, string | undefined][] = []
   const sessions: Record<string, { id: string; parentID?: string; location: { directory: string } }> = {
@@ -296,7 +347,58 @@ test("prompt footer counts scripts, subagents with jobs, and shells and opens th
     await app.renderOnce()
     expect(app.captureCharFrame()).toContain("ctrl+j 1 script · 2 subagents · 2 shells")
     await app.mockMouse.click(2, 0)
-    expect(dispatched).toEqual([["session.child.first", "scripts"]])
+    expect(dispatched).toEqual([["session.child.first", "subagents"]])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("prompt footer counts running image and video jobs", async () => {
+  const color = RGBA.fromInts(200, 200, 200)
+  const job = (kind: string, id: string) => ({ kind, id, sessionID: "session" })
+  const script = job("codemode", "cm_1")
+  const [jobs, setJobs] = createSignal([
+    script,
+    job("image", "image_1"),
+    job("video", "video_1"),
+    job("video", "video_2"),
+  ])
+  const context = {
+    location: { directory: "/workspace" },
+    theme: { text: { base: color, muted: color } },
+    keymap: {
+      shortcuts: (id: string) => (id === "session.child.first" ? ["ctrl+j"] : []),
+      dispatch: () => {},
+    },
+    client: { rpc: () => ({ get: () => Promise.resolve(null), events: { on: () => () => {} } }) },
+    data: {
+      on: () => () => {},
+      session: {
+        family: () => ["session"],
+        status: () => "idle",
+        get: () => ({ id: "session", location: { directory: "/workspace" } }),
+        cost: () => 0,
+        message: { list: () => [] },
+      },
+      job: { list: jobs },
+      shell: { list: () => [] },
+      location: { model: { list: () => [] } },
+    },
+  } as unknown as Context
+  const app = await testRender(
+    () => <PromptFooter context={context} sessionID="session" mode="normal" showDetails={true} />,
+    { width: 80, height: 2 },
+  )
+
+  try {
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("ctrl+j 1 script · 1 image · 2 videos")
+
+    setJobs([script])
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("ctrl+j 1 script")
+    expect(app.captureCharFrame()).not.toContain("image")
+    expect(app.captureCharFrame()).not.toContain("video")
   } finally {
     app.renderer.destroy()
   }

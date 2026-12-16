@@ -1,12 +1,13 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
 import { contextUsage, formatContextUsage } from "../../util/session"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalDimensions } from "../../util/terminal-dimensions"
 import { TextAttributes } from "@opentui/core"
 import { useInteractivity } from "../../context/interactivity"
 import { stringWidth } from "../../util/string-width"
 import { createGoal, GoalStatus } from "./goal"
 import { busyCounts, busyTab } from "../../routes/session/composer/tabs"
+import { useConfig } from "../../config"
 
 const money = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -18,15 +19,18 @@ export function PromptFooter(props: {
   sessionID?: string
   mode: "normal" | "shell"
   showDetails: boolean
+  hints?: boolean
 }) {
   const dimensions = useTerminalDimensions()
   const [liveHovered, setLiveHovered] = createSignal(false)
   const counts = createMemo(() =>
     props.sessionID
       ? busyCounts({ data: props.context.data, sessionID: props.sessionID, location: props.context.location })
-      : { scripts: 0, subagents: 0, shells: 0 },
+      : { scripts: 0, images: 0, videos: 0, subagents: 0, shells: 0 },
   )
   const scripts = createMemo(() => label(counts().scripts, "script"))
+  const images = createMemo(() => label(counts().images, "image"))
+  const videos = createMemo(() => label(counts().videos, "video"))
   const subagents = createMemo(() => label(counts().subagents, "subagent"))
   const shells = createMemo(() => label(counts().shells, "shell"))
   const status = createMemo(() => {
@@ -44,14 +48,17 @@ export function PromptFooter(props: {
       cost > 0 ? money.format(cost) : undefined,
     ].filter((item): item is string => Boolean(item))
   })
-  const live = createMemo(() => [scripts(), subagents(), shells()].filter((item): item is string => Boolean(item)))
+  const live = createMemo(() =>
+    [scripts(), images(), videos(), subagents(), shells()].filter((item): item is string => Boolean(item)),
+  )
   const goal = createGoal(props.context, () => props.sessionID)
   // Prompt hints read as disabled while the session does not own input, e.g. while a side panel is focused.
   const interactive = useInteractivity()
   const shortcut = (id: string) => props.context.keymap.shortcuts(id)[0]
   const layout = createMemo(() => {
-    const command = shortcut("command.palette.show")
-    if (status().length === 0) return { usage: false, shortcuts: dimensions().width >= 44 }
+    const hints = props.hints !== false
+    const command = hints ? shortcut("command.palette.show") : undefined
+    if (status().length === 0) return { usage: false, shortcuts: hints && dimensions().width >= 44 }
     return promptFooterLayout({
       width: Math.max(0, dimensions().width - 8),
       usage: status(),
@@ -139,9 +146,18 @@ export default Plugin.define({
   setup(context) {
     context.ui.slot({
       append: "prompt.footer",
-      render: (props) => (
-        <PromptFooter context={context} sessionID={props.sessionID} mode={props.mode} showDetails={props.showDetails} />
-      ),
+      render: (props) => {
+        const config = useConfig().data
+        return (
+          <PromptFooter
+            context={context}
+            sessionID={props.sessionID}
+            mode={props.mode}
+            showDetails={props.showDetails}
+            hints={config.prompt?.hints}
+          />
+        )
+      },
     })
   },
 })
