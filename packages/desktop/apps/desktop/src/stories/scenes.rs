@@ -17,6 +17,11 @@ pub(crate) fn open_scene(s: &mut App) {
 pub(crate) fn open_settled(s: &mut App) {
     open_scene(s);
     s.finish_stream();
+    // Fixture data marks background tabs running (e.g. `ses_fx0006`); clear them so settled
+    // scenes stay quiescent without background tab spinners (`busy_scene` re-inserts the open id).
+    if !s.running.is_empty() {
+        s.running.clear();
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -57,6 +62,24 @@ fn sidebar_rows(s: &mut App, time: bool, project: bool, server: bool) {
     nav.sidebar_sort = crate::settings::new_navigation::SidebarSort::Recent;
     nav.group_by = crate::settings::new_navigation::GroupBy::Status;
     (nav.show_time, nav.show_project, nav.show_server) = (time, project, server);
+}
+
+/// The Recent sidebar with three sessions hidden (forever, for a day, until reply), its Hidden
+/// section folded or `open`.
+#[cfg(not(target_arch = "wasm32"))]
+fn sidebar_hidden(s: &mut App, open: bool) {
+    use crate::session_menu::preferences;
+    sidebar_rows(s, false, false, false);
+    crate::session_menu::hydrate(s);
+    let srv = crate::servers::runtime::active(s).clone();
+    preferences::update(s, preferences::Kind::Hidden, &srv, "ses_fx0005aaaaaaaaaaaaaaaaaa", true);
+    let until = s.now_minute_ms() + 24 * 60 * 60 * 1000;
+    preferences::hide_until(s, &srv, "ses_fx0009aaaaaaaaaaaaaaaaaa", until);
+    let now = *s.now_ms;
+    preferences::hide_until_reply(s, &srv, "ses_fx0011aaaaaaaaaaaaaaaaaa", now);
+    if open {
+        crate::shell::navigation::state_mut(s).collapsed.insert(crate::shell::navigation::view_model::HIDDEN.to_owned());
+    }
 }
 
 /// The Sidebar sorted by Manual, showing the given Show on row items.
@@ -233,6 +256,17 @@ rune_register::register!(SCENE_LIST: Scene = [
         sidebar_rows(s, false, false, false);
         pin_two(s);
     }),
+    // Pinned rows carry Show on row's details as every other row does.
+    ("sidebar-recent-pinned-time-project", |s| {
+        sidebar_rows(s, true, true, false);
+        pin_two(s);
+    }),
+    ("sidebar-manual-pinned-time-project", |s| {
+        manual_rows(s, true, true, false);
+        pin_two(s);
+    }),
+    ("sidebar-hidden", |s| sidebar_hidden(s, false)),
+    ("sidebar-hidden-open", |s| sidebar_hidden(s, true)),
     ("sidebar-manual", |s| {
         busy_scene(s);
         side_tabs(s);

@@ -264,7 +264,7 @@ impl SubagentsHost for App {
     fn subagent_model(&self, id: &str) -> Option<SubagentModel> {
         let m = session_view::TimelineHost::subagent_model_ref(self, id)?;
         let provider = self.composer_ext.pickers.provider_label(m);
-        let provider_icon = session_view::pickers::mark::icon_for(&m.provider, None, Some(&m.id));
+        let provider_icon = opencode_pickers::mark::icon_for(&m.provider, None, Some(&m.id));
         let name = self.composer_ext.pickers.model_name(m);
         let variant = (!m.variant.is_empty() && m.variant != "default").then(|| m.variant.clone());
         Some(SubagentModel { provider, provider_icon, name, variant })
@@ -410,6 +410,9 @@ impl App {
 
     /// A replaced server half drops its reply channel. Drop its hydration state too.
     pub(crate) fn forget_server_jobs(&mut self, key: &ServerKey) {
+        if self.kernel.slots.try_untracked(&SHELLS).is_none_or(|s| !s.jobs.contains_key(key.as_str())) {
+            return;
+        }
         if let Some(tracker) = self.kernel.slots.get_mut(&SHELLS).jobs.remove(key.as_str())
             && tracker.running().any(|job| job.is_working_background())
         {
@@ -575,7 +578,8 @@ impl Feature<App> for SubagentsFeature {
                 s.kernel.slots.untracked(&POLL_STAMP).0.set(Some(cur));
                 return false;
             }
-            let changed = shells::poll(s, tx);
+            let was_open = s.kernel.slots.untracked(&SHELLS).activity.is_open();
+            let outcome = shells::poll(s, tx);
             let active = match &*s.route {
                 crate::Route::Session { id, server }
                     if crate::servers::runtime::same_peer_key(server, crate::servers::runtime::active(s)) =>
@@ -597,7 +601,17 @@ impl Feature<App> for SubagentsFeature {
             let after_quick = quick_stamp(s);
             let after = resolve_poll_stamp(s, after_quick, Some(cur));
             s.kernel.slots.untracked(&POLL_STAMP).0.set(Some(after));
-            changed
+            match outcome {
+                shells::PollChange::None => false,
+                shells::PollChange::CapsuleOnly
+                    if !was_open
+                        && !s.kernel.slots.untracked(&SHELLS).activity.is_open()
+                        && crate::view::invalidate_session_jump_controls(s, tx) =>
+                {
+                    false
+                }
+                shells::PollChange::CapsuleOnly | shells::PollChange::Full => true,
+            }
         });
     }
 }

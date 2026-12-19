@@ -174,6 +174,12 @@ impl session_view::TimelineHost for App {
     fn code_wrap_overrides(&self) -> Option<&std::collections::HashMap<String, bool>> {
         state::code_wrap_overrides(self)
     }
+    fn code_wrap_session_stamp(&self, session: &str) -> u64 {
+        self.kernel.slots.untracked(&CODE_WRAP).session_stamp(session)
+    }
+    fn code_wrap_row_info(&self, row_key: &str) -> (u64, bool) {
+        self.kernel.slots.untracked(&CODE_WRAP).row_info(row_key)
+    }
     fn set_code_wrap_override(&mut self, key: String, value: Option<bool>) {
         if self.kernel.slots.untracked(&CODE_WRAP).get(&key) == value {
             return;
@@ -369,6 +375,9 @@ impl session_view::TimelineHost for App {
     }
     fn ends_mut(&mut self) -> &mut jump::Ends {
         &mut self.timeline_fx.ends
+    }
+    fn invalidate_jump_controls(&self, id: &str) -> bool {
+        crate::view::invalidate_session_jump_controls_for(self, id)
     }
     fn math_client(&self) -> Option<&rune_kit::math::Client> {
         Some(self.kernel.slots.untracked(&crate::app::MATH))
@@ -571,6 +580,18 @@ impl session_view::TimelineHost for App {
     }
     fn subagent_waiting(&self, child: &str) -> bool {
         state::subagent_waiting(self, child)
+    }
+    fn has_running_subagent(&self, session: &str) -> bool {
+        let _paused = rune::tracked::Paused::new();
+        agent_rows::has_shown_running_subagent_row(self, session)
+    }
+    fn drawn_running_subagent(&self, session: &str, wake_on_match: bool) -> Option<bool> {
+        let _paused = rune::tracked::Paused::new();
+        let running = agent_rows::has_drawn_running_subagent_row(self, session);
+        if running && wake_on_match {
+            agent_rows::wake_for_reentered_row(self);
+        }
+        Some(running)
     }
     fn shell_job_running(&self, shell: &str) -> bool {
         self.running_jobs_untracked().any(|j| {
