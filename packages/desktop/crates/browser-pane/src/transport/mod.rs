@@ -261,6 +261,7 @@ impl Link {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_lost_effect(
     shared: &Mutex<SharedEngine>,
+    preview_chunk_budget: &crate::preview::PreviewChunkBudget,
     generation: u64,
     profile: Option<&Path>,
     waker: Option<&Waker>,
@@ -301,6 +302,7 @@ pub(super) fn apply_lost_effect(
         }
         _ => return (false, false),
     };
+    preview_chunk_budget.reset_generation(generation);
     if let Some(w) = waker {
         w();
     }
@@ -324,7 +326,7 @@ pub(super) fn lost(link: &Link, ended: Option<Ended>) -> bool {
     let ended_label = ended.map_or_else(|| "none".to_owned(), |e| e.to_string());
     let mut logged = false;
     let (applied, remove_sock) = apply_lost_effect(
-        &link.shared, link.generation, link.profile.as_deref(), link.waker.as_ref(),
+        &link.shared, &link.preview_chunk_budget, link.generation, link.profile.as_deref(), link.waker.as_ref(),
         &fault, ended, &ended_label, &link.stderr_suffix(), &mut logged,
     );
     if remove_sock && !mux::has_live_session(&link.mux_key) {
@@ -380,6 +382,7 @@ pub(super) fn host_request_id(msg: &HostMsg) -> Option<u64> {
 fn push_cpu_paint(
     paint: WirePaintBytes<'_>,
     surfaces: &Surfaces,
+    cpu_slots: &SharedCpuSlots,
     #[cfg(target_os = "linux")] frames: &mut crate::dmabuf::Frames,
     #[cfg(target_os = "linux")] pools: &crate::dmabuf::SharedPools,
 ) {
@@ -388,7 +391,7 @@ fn push_cpu_paint(
         let (tab_id, frame_id) = (paint.tab_id, paint.frame_id);
         frames.step(crate::dmabuf::Frames::Bgra);
         pools.settle(|p| p.forget(tab_id));
-        if paint.push(surfaces) {
+        if paint.push(surfaces, cpu_slots) {
             pools.settle(|p| {
                 p.ack_bgra(tab_id, frame_id);
                 None
@@ -397,7 +400,7 @@ fn push_cpu_paint(
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = paint.push(surfaces);
+        let _ = paint.push(surfaces, cpu_slots);
     }
 }
 
@@ -716,10 +719,10 @@ pub(crate) fn wire_stream(
             {
                 answers.heard(&rx_link);
                 let surfaces = session.surfaces_for_tab(paint.tab_id);
-                push_cpu_paint(paint, &surfaces, #[cfg(target_os = "linux")] &mut frames, #[cfg(target_os = "linux")] &pools);
+                push_cpu_paint(paint, &surfaces, &cpu_slots, #[cfg(target_os = "linux")] &mut frames, #[cfg(target_os = "linux")] &pools);
                 continue;
             }
-            let Ok(msg) = serde_json::from_slice::<EngineMsg>(line_bytes) else { continue };
+            let Ok(msg) = EngineMsg::from_json_slice(line_bytes) else { continue };
             answers.heard(&rx_link);
             #[cfg(target_os = "linux")]
             match msg {
@@ -730,6 +733,7 @@ pub(crate) fn wire_stream(
                     continue;
                 }
                 EngineMsg::DmabufFrame { tab_id, frame_id, pool, slot } => {
+                    cpu_slots.clear_fallback_pool();
                     frames.step(crate::dmabuf::Frames::Dmabuf);
                     let surface = session.surface_for_tab(tab_id);
                     let target = surface.as_ref().filter(|s| s.allows_gpu_frame());
@@ -743,6 +747,7 @@ pub(crate) fn wire_stream(
             }
             match msg {
                 EngineMsg::SharedFrame { tab_id, frame_id, width, height, texture, release_fence } => {
+                    cpu_slots.clear_fallback_pool();
                     paint_event(PaintEvent::Frame);
                     let surfaces = session.surfaces_for_tab(tab_id);
                     push_shared(&surfaces, tab_id, frame_id, width, height, texture, release_fence);
@@ -750,7 +755,7 @@ pub(crate) fn wire_stream(
                 EngineMsg::CpuFrame { tab_id, frame_id, width, height, bgra_b64, downscaled } => {
                     let paint = WirePaintBytes { tab_id, frame_id, width, height, bgra_b64: bgra_b64.as_bytes(), downscaled };
                     let surfaces = session.surfaces_for_tab(tab_id);
-                    push_cpu_paint(paint, &surfaces, #[cfg(target_os = "linux")] &mut frames, #[cfg(target_os = "linux")] &pools);
+                    push_cpu_paint(paint, &surfaces, &cpu_slots, #[cfg(target_os = "linux")] &mut frames, #[cfg(target_os = "linux")] &pools);
                 }
                 EngineMsg::CpuShmRequest { tab_id, request_id, width, height, format } => {
                     let surfaces = session.surfaces_for_tab(tab_id);

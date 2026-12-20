@@ -40,6 +40,11 @@ const HEADER_PAD: f32 = GROUP_GAP - TRIGGER_INSET;
 /// plus its 4 pt inter-row gap (`GROUP_GAP - 2 * TRIGGER_INSET`, 16 pt text-to-text). Used both
 /// for the pinned-end tall-open tail glide and as the collapse sweep fallback.
 pub(super) const ROW_MIN_H: f32 = 28.0 + (GROUP_GAP - 2.0 * TRIGGER_INSET);
+/// Above this many planned rows an open group mounts its steps via `virtual_rows_key_with`
+/// (matching `tools::diff`'s `VIRTUAL = 64`). Smaller groups render as plain keyed children so
+/// they do not register a nested virtual list on the outer timeline scroll viewport and block
+/// `PoseOnly` scrolling.
+const VIRTUAL_STEPS: usize = 64;
 
 /// The folded row (`ContextGroup`): its label, and when open, every step in order, 14 in from a
 /// line 2 in from its edge (`timeline-next.css`, nested content). Plain reads in a row share a
@@ -121,6 +126,9 @@ pub fn group<S: TimelineHost>(
             extra_after,
             &[],
         ));
+        let start_id = s
+            .with_transcript(session, |t| t.messages.get(turn.start).map(|m| m.id().to_owned()))
+            .flatten();
         let row = draw_group(
             s,
             p,
@@ -129,6 +137,7 @@ pub fn group<S: TimelineHost>(
             &plan.heading,
             Some(&plan),
             turn,
+            start_id.as_deref(),
             live,
             fade,
         );
@@ -138,7 +147,7 @@ pub fn group<S: TimelineHost>(
         steps,
         activity::activity_with(steps, s.full_codemode(session)),
     );
-    let row = draw_group(s, p, session, key, &heading, None, turn, live, fade);
+    let row = draw_group(s, p, session, key, &heading, None, turn, None, live, fade);
     with_apps(s, p, session, row, steps)
 }
 
@@ -174,6 +183,7 @@ pub(crate) fn planned_group<S: TimelineHost>(
             )
         })
         .flatten();
+    let start_id = messages.get(turn.start).map(opencode_kit::model::Message::id);
     let row = draw_group(
         s,
         p,
@@ -182,6 +192,7 @@ pub(crate) fn planned_group<S: TimelineHost>(
         &plan.heading,
         Some(plan),
         turn,
+        start_id,
         live,
         fade,
     );
@@ -240,10 +251,8 @@ struct OpenGroupStamps {
 }
 
 struct OpenGroupPrep {
-    win: chrome::GroupTailWindow,
     sight: Option<(String, String, Rc<GroupPlan>)>,
     version: u64,
-    count: usize,
     session: String,
     group_key: String,
     group_marks: Rc<crate::recall::Marks>,
@@ -259,12 +268,12 @@ fn prepare_open_group(
     session: &str,
     key: &str,
     plan: &Rc<GroupPlan>,
+    win: &chrome::GroupTailWindow,
     open: bool,
     script_diffs: bool,
     flatten: bool,
     stamps: OpenGroupStamps,
 ) -> OpenGroupPrep {
-    let win = chrome::compute_group_tail_window(expanded, key, plan, open);
     let keys = &plan.keys[win.skip..win.end];
     let group_marks = ends.recall.marks(session);
     if open && win.rising_tail {
@@ -288,13 +297,10 @@ fn prepare_open_group(
         stamps.script_file,
         stamps.text,
     );
-    let count = keys.len();
     let list_base = chrome::group_rows_list_base(knobs, win.settling_tail);
     OpenGroupPrep {
-        win,
         sight,
         version,
-        count,
         session: session_owned,
         group_key,
         group_marks,
@@ -302,158 +308,94 @@ fn prepare_open_group(
     }
 }
 
+#[inline]
 #[allow(clippy::too_many_arguments)]
 fn draw_group<S: TimelineHost>(
-    s: &S,
-    p: &Pal,
-    session: &str,
-    key: &str,
-    heading: &Heading,
-    plan: Option<&Rc<GroupPlan>>,
-    turn: std::ops::Range<usize>,
-    live: bool,
-    fade: f32,
+    s: &S, p: &Pal, session: &str, key: &str, heading: &Heading, plan: Option<&Rc<GroupPlan>>,
+    turn: std::ops::Range<usize>, start_id: Option<&str>, live: bool, fade: f32,
 ) -> El {
-    let open = s.expanded().contains(key);
-    let shutting = !open && chrome::is_shutting_in(s.expanded(), key);
-    let animate = (live || super::label_settle::is_settling(s, key))
-        && s.smooth_timeline()
-        && !s.reduced_motion();
-    let press_key = key.to_owned();
-    let press_session = session.to_owned();
-    let trigger = chrome::group_trigger_face(p, heading.text(), open, animate).on_press(
-        move |s: &mut S, tx: &mut rune::Tx| {
-            super::heights::press_group(s, tx, &press_session, &press_key);
-        },
-    );
-    let (trigger_anchor, trigger) =
-        build_group_header(p, key, trigger, open, shutting, plan, &|hk, sticky, el| {
-            let spring =
-                crate::disclosure::springing(s).then(|| crate::disclosure::fold(s.knobs()));
-            s.ends()
-                .recall
-                .marks(session)
-                .group_header(hk, sticky, el, p.bg_base, spring)
-        });
-    let words = match heading {
-        Heading::Activity {
-            activity,
-            script_failed,
-        } => activity_words(s, p, session, key, activity, live, *script_failed),
-        Heading::Notice(n) => n.words(s, p),
-        Heading::Used(l) => used_words(s, p, key, l, live),
-    };
-    let trigger = chrome::finish_group_trigger(p, trigger, words, open);
-    let mut c = wrap_group_root(trigger_anchor, trigger);
-    if let Some(plan) = plan.filter(|_| open || shutting) {
-        let top = crate::style::sticky_top();
-        let script_diffs = s.full_codemode(session);
-        let flatten = s.flatten_code_mode();
-        let stamps = OpenGroupStamps {
-            diagram: plan.deps.diagram.then(|| {
-                (
-                    s.diagrams().open_id(),
-                    crate::diagram::shown_id(),
-                    rune_kit::mermaid::web_ready_generation(),
-                    crate::genui::diagram_width_for(s, Some(session)).to_bits(),
-                )
-            }),
-            media: plan.deps.media_stamp(s, session),
-            script_file: plan.deps.fallback.then(|| s.script_file_version(session)),
-            text: plan.deps.text_stamp(s, session),
-        };
-        let prep = prepare_open_group(
-            s.expanded(),
-            s.knobs(),
-            s.ends(),
-            session,
-            key,
-            plan,
-            open,
-            script_diffs,
-            flatten,
-            stamps,
-        );
-        let win = prep.win;
-        let (skip, end, count) = (win.skip, win.end, prep.count);
-        let (session, p, group_key, group_marks) =
-            (prep.session, *p, prep.group_key, prep.group_marks);
-        let (row_keys, span, items) = (Rc::clone(plan), turn, Rc::clone(plan));
-        let list = finish_group_list(
-            prep.list_base.virtual_rows_key_with(
-                count,
-                36.0,
-                move |_: &S, j, emit| emit(row_keys.keys[skip + j].as_str()),
-                move |s: &S, j| {
-                    crate::style::set_sticky_top(top);
-                    let _marks = crate::recall::enter(Rc::clone(&group_marks));
-                    let gap = chrome::planned_step_gap(&items, skip, j);
-                    let (built, closing, placeholder) = s
-                        .with_transcript(&session, |t| {
-                            chrome::build_planned_step_in_transcript(
-                                s.expanded(),
-                                &t.messages,
-                                &items,
-                                span.clone(),
-                                &session,
-                                &group_key,
-                                (skip, count, j),
-                                (top, live, fade, script_diffs),
+    chrome::draw_group_inner(
+        p,
+        chrome::DrawGroupArgs { session, key, heading, plan, turn, start_id, live, fade },
+        &chrome::DrawGroupHooks {
+            expanded: &|| s.expanded(),
+            knobs: &|| s.knobs(),
+            ends: &|| s.ends(),
+            is_settling: &|| super::label_settle::is_settling(s, key),
+            smooth_timeline: &|| s.smooth_timeline(),
+            reduced_motion: &|| s.reduced_motion(),
+            springing: &|| crate::disclosure::springing(s),
+            full_codemode: &|| s.full_codemode(session),
+            flatten_code_mode: &|| s.flatten_code_mode(),
+            diagram_open_id: &|| s.diagrams().open_id(),
+            diagram_width: &|| crate::genui::diagram_width_for(s, Some(session)),
+            media_stamp: &|pl| pl.deps.media_stamp(s, session),
+            script_file_version: &|| s.script_file_version(session),
+            text_stamp: &|pl| pl.deps.text_stamp(s, session),
+            attach_trigger_press: &|trigger| {
+                let (press_key, press_session) = (key.to_owned(), session.to_owned());
+                trigger.on_press(move |s: &mut S, tx: &mut rune::Tx| {
+                    super::heights::press_group(s, tx, &press_session, &press_key);
+                })
+            },
+            build_words: &|| match heading {
+                Heading::Activity { activity, script_failed } => activity_words(s, p, session, key, activity, live, *script_failed),
+                Heading::Notice(n) => n.words(s, p),
+                Heading::Used(l) => used_words(s, p, key, l, live),
+            },
+            build_virtual_list: &|v| {
+                let (session, pal, group_key, group_marks) = (v.prep.session, *p, v.prep.group_key, v.prep.group_marks);
+                let start_id = v.start_id.map(str::to_owned);
+                let (row_keys, span, items) = (Rc::clone(v.plan), v.turn, Rc::clone(v.plan));
+                let (skip, end, count, top, script_diffs) = (v.skip, v.end, v.count, v.top, v.script_diffs);
+                let list = finish_group_list(
+                    v.prep.list_base.virtual_rows_key_with(
+                        count,
+                        36.0,
+                        move |_: &S, j, emit| emit(row_keys.keys[skip + j].as_str()),
+                        move |s: &S, j| {
+                            chrome::build_virtual_group_row(
+                                chrome::VirtualGroupRowArgs {
+                                    expanded: &|| s.expanded(), knobs: &|| s.knobs(), reduced_motion: &|| s.reduced_motion(),
+                                    group_marks: &group_marks, items: &items, span: &span,
+                                    start_id: start_id.as_deref(), session: &session, group_key: &group_key,
+                                    skip, count, j, top, live, fade, script_diffs,
+                                },
+                                &|f| s.with_transcript(&session, f).is_some(),
                                 &|cx, steps, step_fade| {
-                                    step_item(
-                                        s,
-                                        &p,
-                                        cx,
-                                        &group_key,
-                                        &items.keys[skip + j],
-                                        steps,
-                                        live,
-                                        step_fade,
-                                        &items.after,
-                                        &items.output,
-                                    )
+                                    step_item(s, &pal, cx, &group_key, &items.keys[skip + j], steps, live, step_fade, &items.after, &items.output)
                                 },
                             )
-                        })
-                        .flatten()
-                        .unwrap_or_else(|| (col(), false, false));
-                    chrome::group_step_row_wrap(
-                        s.knobs(),
-                        gap,
-                        built,
-                        closing,
-                        placeholder,
-                        s.reduced_motion(),
-                    )
-                },
-            ),
-            prep.version,
-        );
-        let list = if let Some((sight_session, sight_group, sight_keys)) = prep.sight {
-            list.on_visible_rows_detail(move |s: &mut S, visible: rune::VisibleRows| {
-                s.ends().recall.marks(&sight_session).set_tail_visible(
-                    &sight_session,
-                    &sight_group,
-                    &sight_keys.keys[skip..end],
-                    &visible,
+                        },
+                    ),
+                    v.prep.version,
                 );
-                false
-            })
-        } else {
-            list
-        };
-        let collapse = crate::disclosure::collapse_group::<S>(key.to_owned());
-        let rail = if open && !win.rising_tail && !win.settling_tail {
-            crate::style::growing_rail(&p, win.rail_top, win.rail_bottom, collapse)
-        } else {
-            crate::style::nested_rail(&p, win.rail_top, win.rail_bottom, collapse)
-        };
-        c = c.child(chrome::group_steps_shell(s.knobs(), list, rail, &win, open));
-    }
-    c
+                if let Some((sight_session, sight_group, sight_keys)) = v.prep.sight {
+                    list.on_visible_rows_detail(move |s: &mut S, visible: rune::VisibleRows| {
+                        s.ends().recall.marks(&sight_session).set_tail_visible(&sight_session, &sight_group, &sight_keys.keys[skip..end], &visible);
+                        false
+                    })
+                } else {
+                    list
+                }
+            },
+            visit_transcript: &|f| s.with_transcript(session, f).is_some(),
+            build_step: &|cx, row_key, steps, step_fade, pl| {
+                step_item(s, p, cx, key, row_key, steps, live, step_fade, &pl.after, &pl.output)
+            },
+            build_rail: &|growing, rail_top, rail_bottom| {
+                let collapse = crate::disclosure::collapse_group::<S>(key.to_owned());
+                if growing {
+                    crate::style::growing_rail(p, rail_top, rail_bottom, collapse)
+                } else {
+                    crate::style::nested_rail(p, rail_top, rail_bottom, collapse)
+                }
+            },
+        },
+    )
 }
 
-/// Keyed selector path to virtual step `step` inside tool group `group` (`steps-box -> tail-clip -> steps -> rows`).
+/// Keyed selector path to step `step` inside tool group `group` (`steps-box -> tail-clip -> steps -> rows`).
 pub fn group_step_path(group: &str, step: &str) -> String {
     format!("{group}/steps-box/tail-clip/steps/rows/{step}")
 }

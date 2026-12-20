@@ -90,7 +90,7 @@ pub struct Settings {
     pub terminal_font_name: String,
     /// Desktop's base UI font size in px (`appearance.fontSize`, default 14, clamped 10..=24).
     pub font_size: u16,
-    /// Rune records the last minute of frames for ⌘⇧⌥R (`glitch`); on by default.
+    /// Rune records the last minute of frames for ⌘⇧⌥R (`glitch`); off by default.
     pub record_glitches: bool,
     /// One side panel open state for every session tab instead of one per tab (`general.sharedSidePanel`, #64950).
     pub shared_side_panel: bool,
@@ -207,7 +207,7 @@ impl Default for Settings {
             code_font_name: String::new(),
             terminal_font_name: String::new(),
             font_size: FONT_SIZE_DEFAULT,
-            record_glitches: true,
+            record_glitches: false,
             shared_side_panel: false,
             smooth_timeline: None,
             readability: None,
@@ -353,7 +353,7 @@ impl Settings {
                 .or_else(|| v["appearance"]["fontSize"].as_f64())
                 .filter(|n| n.is_finite())
                 .map_or(FONT_SIZE_DEFAULT, clamp_font_size),
-            record_glitches: v["developer"]["rewind"].as_bool().unwrap_or(true),
+            record_glitches: v["developer"]["rewind"].as_bool().unwrap_or(d.record_glitches),
             shared_side_panel: v["sharedSidePanel"].as_bool().unwrap_or(false),
             smooth_timeline: v["smoothTimelineV2"].as_bool(),
             readability: v["readability"].as_bool(),
@@ -538,10 +538,15 @@ fn is_valid_theme_id(id: &str) -> bool {
 /// selection until custom/plugin themes register (`packages/ui/src/theme/context.tsx:460-462`).
 fn theme_id(id: &str) -> String {
     let trimmed = id.trim();
-    if trimmed.is_empty() || trimmed == opencode_ui::themes::CONTRAST {
+    if trimmed.is_empty()
+        || trimmed == opencode_ui::themes::DEFAULT
+        || trimmed == opencode_ui::themes::CONTRAST
+    {
         return opencode_ui::themes::DEFAULT.to_owned();
     }
-    if opencode_ui::themes::all().iter().any(|t| t.id == trimmed) || is_valid_theme_id(trimmed) {
+    // Check syntax before calling `themes::all()` so persisted valid ids do not parse the bundled
+    // themes catalog on startup (while still accepting any already-registered id outside that rule).
+    if is_valid_theme_id(trimmed) || opencode_ui::themes::all().iter().any(|t| t.id == trimmed) {
         return trimmed.to_owned();
     }
     opencode_ui::themes::DEFAULT.to_owned()

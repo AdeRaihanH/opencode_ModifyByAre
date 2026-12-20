@@ -81,7 +81,8 @@ use crate::shell::tick_cadence::{
     DockFaceSnap, FastExitState, PollCadenceDecision, PollMode, PreambleCache,
     QUIET_DYNAMIC_CLEAR_MASK, WakeEffect, apply_wake, capture_bg_ui_stamp,
     ensure_wrapped_inbox_wake as wrap_inbox_wake, run_preamble, step_bg_server_cadence,
-    system_skip_flags, try_certify_fast_exit, try_fast_exit, want_wake,
+    sync_preamble, system_skip_flags, try_certify_fast_exit, try_fast_exit, wakers_current,
+    want_wake,
 };
 
 thread_local! {
@@ -633,9 +634,9 @@ pub(crate) fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         b.begin_poll(crate::shell::perf::spans::POLL_INGEST_OTHER);
     }
     let second_ticked = {
-        let tf = ensure_tick_frame(s);
-        let (mut pre, pseq, bseq) = (tf.preamble.get(), Arc::clone(&tf.parked_wake_seq), Arc::clone(&tf.host_inbox_mail_seq));
-        let ticked = run_preamble(&mut pre, s, now, tx, &pseq, &bseq);
+        let mut pre = ensure_tick_frame(s).preamble.get();
+        let ticked = if wakers_current(pre, s) { sync_preamble(&mut pre, s, now, tx) }
+        else { let tf = s.kernel.slots.untracked(&TICK_FRAME); let (p, b) = (Arc::clone(&tf.parked_wake_seq), Arc::clone(&tf.host_inbox_mail_seq)); run_preamble(&mut pre, s, now, tx, &p, &b) };
         s.kernel.slots.untracked(&TICK_FRAME).preamble.set(pre);
         ticked
     };
@@ -699,7 +700,7 @@ pub(crate) fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     // Run outside quiet-scroll `skip_mask` (O(1) when `mounted == 0`) without short-circuiting
     // so sticky-fade crossings never wait on `SKIP_TIMELINE_QUIET` (80 ms) or get skipped when
     // another system already set `app_changed = true`.
-    let app_changed = app_changed | crate::view::pose::poll_sticky_fade(s);
+    let app_changed = app_changed | crate::view::pose::poll_timeline(s, now, tx);
     let fast_exit_ok = skip_plan.as_ref().is_some_and(|sp| sp.fast_exit_ok);
     if let Some(sp) = skip_plan { ensure_tick_frame(s).skip_plan.set(Some(sp)); }
     drop(poll_mode_guard);
@@ -771,6 +772,7 @@ fn hide_snapshot_due(s: &mut App, now: f64) -> bool {
 pub(crate) fn visibility(s: &mut App, shown: bool, tx: &mut Tx) {
     if let Some(tf) = s.kernel.slots.try_untracked(&TICK_FRAME) { tf.fast_exit.set(FastExitState::Uncertified); }
     incoming::on_visibility(s, shown, tx);
+    crate::servers::health::on_visibility(s, shown, tx);
     let scheduler = s.kernel.scheduler.clone();
     scheduler.run_visibility(s, shown, tx);
     if shown {

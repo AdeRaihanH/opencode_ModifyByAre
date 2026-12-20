@@ -89,6 +89,7 @@ fn activity_key<'a>(
     s: &'a App,
     shown: &str,
     tiles: bool,
+    descendants_only: bool,
 ) -> (ClockContext, SubagentChildrenKey, &'a str, &'a str) {
     let clock = subagent_clock_context_for_tiles(s, shown, tiles);
     // Replays `s.checkout.state`'s tracked read across O(1) stamp cache hits.
@@ -109,10 +110,7 @@ fn activity_key<'a>(
             s.kernel.slots.version(&crate::agent_rows::AGENT_ROWS),
         ),
         tier_gen,
-        shells: (
-            s.kernel.slots.cell_id(&crate::subagents::SHELLS),
-            s.kernel.slots.version(&crate::subagents::SHELLS),
-        ),
+        subagent_jobs: s.subagent_jobs_stamp(descendants_only.then_some(shown)),
         running: (Tracked::id(&s.running), Tracked::version(&s.running)),
         tiles,
         is_fixture: matches!(Tracked::untracked(&s.source), crate::Source::Fixture),
@@ -125,7 +123,7 @@ pub(super) fn refs_activity_key<'a>(
     s: &'a App,
     shown: &str,
 ) -> (ClockContext, SubagentChildrenKey, &'a str, &'a str) {
-    activity_key(s, shown, Tracked::untracked(&s.settings).timeline_tiles())
+    activity_key(s, shown, Tracked::untracked(&s.settings).timeline_tiles(), false)
 }
 
 pub(super) fn transcript_refs_key(s: &App, activity: SubagentChildrenKey) -> TranscriptRefsKey {
@@ -191,6 +189,36 @@ pub(super) fn child_activity(s: &App, id: &str, ctx: ClockContext) -> ChildActiv
     }
 }
 
+fn collect_descendant_indices(
+    s: &App,
+    sessions: &[opencode_kit::model::SessionInfo],
+    shown: &str,
+    out: &mut Vec<usize>,
+) {
+    if sessions.len() >= crate::session_catalog::THRESHOLD
+        && s.kernel
+            .slots
+            .untracked(&crate::session_catalog::CATALOG)
+            .descendants_into(
+                &s.sessions,
+                shown,
+                crate::session_cost::sessions_catalog_epochs(s),
+                out,
+            )
+    {
+        return;
+    }
+    out.clear();
+    for (i, info) in sessions.iter().enumerate() {
+        if info.parent.is_some()
+            && info.id.as_str() != shown
+            && (info.parent.as_deref() == Some(shown) || s.descends(&info.id, shown))
+        {
+            out.push(i);
+        }
+    }
+}
+
 /// Narrow stamp of descendant subagent `SessionInfo` fields read by `AgentRowsHost::session_info`
 /// and subagent rows (`title`, `agent`, `revert`, `archived`, `outcome_str`, `busy`, `idle`,
 /// `created`, plus `updated` only when `!running && idle.is_none()` so finished subagent fallback
@@ -210,41 +238,38 @@ pub(in crate::shell::view::session) fn subagent_children_stamp(
             .position(|e| e.shown == shown && e.lineage.0 == lineage.0);
         let idx = match pos {
             Some(i) if entries[i].lineage == lineage => i,
-            existing => {
+            Some(i) => {
+                let e = &mut entries[i];
+                collect_descendant_indices(s, sessions, shown, &mut e.indices);
+                if e.indices.is_empty()
+                    || e.indices.capacity() > e.indices.len().saturating_mul(2).saturating_add(8)
+                {
+                    e.indices.shrink_to_fit();
+                }
+                e.lineage = lineage;
+                e.cached_key = None;
+                e.model_less.clear();
+                i
+            }
+            None => {
                 let mut indices = Vec::new();
-                for (i, info) in sessions.iter().enumerate() {
-                    if info.parent.is_some()
-                        && info.id.as_str() != shown
-                        && (info.parent.as_deref() == Some(shown) || s.descends(&info.id, shown))
-                    {
-                        indices.push(i);
-                    }
-                }
+                collect_descendant_indices(s, sessions, shown, &mut indices);
                 indices.shrink_to_fit();
-                if let Some(i) = existing {
-                    let e = &mut entries[i];
-                    e.lineage = lineage;
-                    e.indices = indices;
-                    e.cached_key = None;
-                    e.model_less.clear();
-                    i
-                } else {
-                    if entries.len() >= CAP {
-                        entries.pop_front();
-                    }
-                    entries.push_back(SubagentChildrenEntry {
-                        lineage,
-                        shown: shown.to_owned(),
-                        indices,
-                        cached_key: None,
-                        cached_scope: String::new(),
-                        cached_active: String::new(),
-                        cached_t_ver: (0, 0),
-                        model_less: Vec::new(),
-                        cached_stamp: 0,
-                    });
-                    entries.len() - 1
+                if entries.len() >= CAP {
+                    entries.pop_front();
                 }
+                entries.push_back(SubagentChildrenEntry {
+                    lineage,
+                    shown: shown.to_owned(),
+                    indices,
+                    cached_key: None,
+                    cached_scope: String::new(),
+                    cached_active: String::new(),
+                    cached_t_ver: (0, 0),
+                    model_less: Vec::new(),
+                    cached_stamp: 0,
+                });
+                entries.len() - 1
             }
         };
         let entry = &mut entries[idx];
@@ -253,7 +278,7 @@ pub(in crate::shell::view::session) fn subagent_children_stamp(
         }
         // Keep `s.settings` tracked read on cache hits.
         let tiles = s.settings.timeline_tiles();
-        let (clock, key, scope, active) = activity_key(s, shown, tiles);
+        let (clock, key, scope, active) = activity_key(s, shown, tiles, true);
         let cur_t_ver = if entry.model_less.is_empty() {
             (0, 0)
         } else {
